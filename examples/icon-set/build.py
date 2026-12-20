@@ -11,7 +11,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import VectorCraft, new_layer, out_dir, text_style  # noqa: E402
+from common import FontBook, VectorCraft, emit_result, new_layer, out_dir  # noqa: E402
 
 OUT = out_dir("icon-set")
 
@@ -105,62 +105,64 @@ ICONS = [
 ]
 
 
-def centered(vc, text, cx, y, size, font, style, color, tracking, name=None):
-    t = vc.text(text, cx, y, font=font, size=size, color=color, justify="center")
-    text_style(vc, t, style=style, tracking=tracking)
-    if name:
-        vc.run("object.setProps", {"ids": [t["id"]], "name": name})
-    return t
+def centered(fonts, text, cx, y, size, font, style, color, tracking, name=None):
+    return fonts.text(text, cx, y, font, style=style, tracking=tracking, size=size,
+                      color=color, justify="center", name=name)
 
 
 def build(out=OUT):
     with VectorCraft() as vc:
+        fonts = FontBook(vc)   # resolves Montserrat / Inter or installed fallbacks
         vc.run("file.new", {"width": W, "height": H, "units": "Pixels", "colorMode": "rgb",
                             "rasterEffectsPpi": 150, "name": "Icon set — Home & Smart Living"})
         vc.run("layer.setProps", {"id": 1, "name": "01 Paper"})
         vc.shape("rectangle", x=0, y=0, width=W, height=H, fill=BG, stroke="none", name="Background")
 
         new_layer(vc, "02 Header")
-        t = vc.text("ICON SET  /  HOME & SMART LIVING", 72, 76, font=GROTESK, size=15, color=ACCENT)
-        text_style(vc, t, style="SemiBold", tracking=300)
-        t = vc.text("Line icons on a 24 pt grid", 72, 130, font=GROTESK, size=40, color=INK)
-        text_style(vc, t, style="ExtraBold", tracking=-10)
-        t = vc.text("24 × 24 grid  ·  2 pt stroke  ·  20 × 20 live area  ·  round caps & joins",
-                    1168, 124, font=TEXT, size=16, color=MUTED, justify="right")
-        text_style(vc, t, style="Medium")
+        fonts.text("ICON SET  /  HOME & SMART LIVING", 72, 76, GROTESK, style="SemiBold",
+                   tracking=300, size=15, color=ACCENT)
+        fonts.text("Line icons on a 24 pt grid", 72, 130, GROTESK, style="ExtraBold",
+                   tracking=-10, size=40, color=INK)
+        fonts.text("24 × 24 grid  ·  2 pt stroke  ·  20 × 20 live area  ·  round caps & joins",
+                   1168, 124, TEXT, style="Medium", size=16, color=MUTED, justify="right")
         vc.shape("line", x1=72, y1=158, x2=1168, y2=158, stroke="#D5DDD2", strokeWidth=1.5, name="Header rule")
 
         # contact sheet: 4 columns x 2 rows on one consistent optical grid
         centres_x = [209, 483, 757, 1031]
         rows = [(262, "03 Icons row 1"), (436, "04 Icons row 2")]
-        icon_layer = None
-        label_layer = None
         for r, (cy, lname) in enumerate(rows):
-            label_layer = new_layer(vc, lname)
+            new_layer(vc, lname)
             for c, cx in enumerate(centres_x):
                 idx, name, fn = ICONS[r * 4 + c]
                 # selection is not needed: fn draws explicitly; name everything for later edits
                 fn(vc, cx, cy)
-                centered(vc, idx, cx, cy + 62, 12, GROTESK, "SemiBold", ACCENT, 200, name=f"{idx} index")
-                centered(vc, name, cx, cy + 86, 15, GROTESK, "SemiBold", INK, 120, name=f"{idx} label")
+                centered(fonts, idx, cx, cy + 62, 12, GROTESK, "SemiBold", ACCENT, 200, name=f"{idx} index")
+                centered(fonts, name, cx, cy + 86, 15, GROTESK, "SemiBold", INK, 120, name=f"{idx} label")
 
         new_layer(vc, "05 Footer")
-        t = vc.text("Stroke 2 pt (6 px at 3×)  ·  live area 20 × 20  ·  padding 2 pt  ·  shared radius",
-                    72, 598, font=TEXT, size=15, color=MUTED)
-        text_style(vc, t, style="Regular")
-        t = vc.text("Reduce to 24 px; test the set at 16 px against the real UI.",
-                    1168, 598, font=TEXT, size=15, color=MUTED, justify="right")
-        text_style(vc, t, style="Medium")
+        fonts.text("Stroke 2 pt (6 px at 3×)  ·  live area 20 × 20  ·  padding 2 pt  ·  shared radius",
+                   72, 598, TEXT, style="Regular", size=15, color=MUTED)
+        fonts.text("Reduce to 24 px; test the set at 16 px against the real UI.",
+                   1168, 598, TEXT, style="Medium", size=15, color=MUTED, justify="right")
 
         vc.preview(os.path.join(out, "preview.png"), max_side=900)
         pre = vc.run("document.preflight", {"output": "screen"})
         bad = [f for f in pre.get("findings", []) if f.get("severity", "error") != "info"]
-        print("layers:", [l["name"] for l in vc.inspect(depth=0)["layers"]])
+        print("layers:", [layer["name"] for layer in vc.inspect(depth=0)["layers"]])
         print("preflight:", [(c["kind"], c["status"]) for c in pre["checks"]], "| findings:", len(bad))
         print("native:", vc.save(os.path.join(out, "home-smart-icons.vectorcraft"), preview=True))
         print("png:   ", vc.export(os.path.join(out, "home-smart-icons.png"), scale=1))
         print("svg:   ", vc.export(os.path.join(out, "home-smart-icons.svg"), outline_text=True))
-    return out
+        files = {
+            "native": os.path.join(out, "home-smart-icons.vectorcraft"),
+            "png": os.path.join(out, "home-smart-icons.png"),
+            "svg": os.path.join(out, "home-smart-icons.svg"),
+            "preview": os.path.join(out, "preview.png"),
+        }
+        result = emit_result(out, pre, files,
+                             layers=[layer["name"] for layer in vc.inspect(depth=0)["layers"]],
+                             fonts={f: fonts.family(f) for f in (GROTESK, TEXT)})
+    return result
 
 
 if __name__ == "__main__":

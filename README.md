@@ -14,9 +14,9 @@ A production-grade [OpenCode](https://opencode.ai) skill + MCP integration for *
 
 - **Craft, not just commands.** The skill teaches composition, typography, colour, logo/icon/infographic craft, export hygiene, and an anti-slop self-critique loop — so the agent makes design decisions, not only API calls.
 - **Manifest-backed, not guessed.** `references/` is generated from the installed VectorCraft 0.26 build: 1,719 commands, 34 MCP tools, 134 live effects, 8 prompts, 4 resources. `validate-docs.py` verifies the docs against the real tool.
-- **Deterministic & testable.** `scripts/vc.py` is a tiny dependency-free Python MCP client (JSON-RPC over stdio). Examples are real scripts that build designs headlessly — no LLM in the loop, reproducible output.
+- **Deterministic & testable.** `scripts/vc.py` is a tiny dependency-free Python MCP client (JSON-RPC over stdio) with timeouts, automatic retry of transient `engine is busy` refusals and thread-safe request handling. Examples are real scripts that build designs headlessly — no LLM in the loop, reproducible output. Offline unit tests drive a fake MCP server, so the client and launcher are tested without a VectorCraft install.
 - **Live-app aware.** Same MCP can drive a private headless session or attach to the designer's open VectorCraft window (with VectorCraft AI Integration consent), with clear read-only vs mutating rules.
-- **Safe by default.** Confirm-before-mutate, live-window file confinement to agent folders, preflight before print/PDF, honest limits (no arbitrary mesh-node edits, no claims without verification).
+- **Safe by default.** Confirm-before-mutate, live-window file confinement to agent folders, preflight before print/PDF, honest limits (no arbitrary mesh-node edits, no claims without verification). The MCP launcher prints a stderr notice when it starts in live-window mode; set `VECTORCRAFT_MCP_MODE=headless` for a private session (unknown values are rejected, never silently treated as live).
 
 ## What's inside
 
@@ -74,7 +74,7 @@ git clone https://github.com/ildargiv/vectorcraft-skill ~/.config/opencode/skill
 
 > macOS/Linux: use the POSIX path to `mcp-connect.py`. The launcher auto-finds `vectorcraft-cli` (`VECTORCRAFT_CLI` overrides). On Windows, set `PYTHONUTF8=1` if you see Cyrillic/Unicode mangling.
 
-3. (Optional, for live-window control) In VectorCraft: **Preferences → AI Integrations** → enable *Let AI agents use this window* / *Allow Agent Control*. Keep the file you want edited open. The launcher attaches to the live window when available, otherwise runs a private headless session.
+3. (Optional, for live-window control) In VectorCraft: **Preferences → AI Integrations** → enable *Let AI agents use this window* / *Allow Agent Control*. Keep the file you want edited open. By default the launcher runs plain `vectorcraft-cli mcp`: it attaches to the live window when available (printing a stderr notice) and otherwise runs a private headless session. For a guaranteed private session that never touches the open window, set `VECTORCRAFT_MCP_MODE=headless` (invalid values exit with code 2). `VECTORCRAFT_MCP_ARGS` accepts extra CLI flags; quoted paths with spaces work on Windows too.
 
 ## Quick start (scripted, no LLM)
 
@@ -85,7 +85,7 @@ python examples/aurora-poster/build.py
 # -> examples/aurora-poster/out/aurora-poster.{vectorcraft,png,svg} + preview.png
 ```
 
-The same pattern works for any script using `scripts/vc.py`:
+The same pattern works for any script using `scripts/vc.py` (`style=` and `name=` on `vc.text()` are convenience arguments applied via `text.setStyle` / `object.setProps`, so they work even though the raw `add_text` tool does not accept them):
 
 ```python
 from vc import VectorCraft
@@ -104,7 +104,7 @@ with VectorCraft() as vc:                          # private headless session
 
 ## Examples
 
-All examples are deterministic, headless, and write to `examples/<name>/out/`.
+All examples are deterministic, headless, and write to `examples/<name>/out/`. They resolve their preferred typefaces (Montserrat / Inter / Bodoni) against the fonts actually installed via `FontBook` in `examples/common.py`, falling back to common system families with the nearest available weight, so preflight passes on machines without those exact fonts.
 
 | Example | What it demonstrates | Preview |
 |---|---|---|
@@ -143,11 +143,15 @@ python -m unittest discover -s tests -v
 
 | Test | What it checks |
 |---|---|
+| `tests/test_vc_unit.py` | Offline (fake MCP server): busy-retry, timeouts, thread-safety, `style=`/`name=` convenience, error surfaces, export format inference, launcher arg parsing/validation. |
+| `tests/test_readme_snippet.py` | Executes the README Python quick-start snippet against the fake server; checks all JSON tool snippets use valid arguments. |
 | `tests/test_smoke.py` | Launcher resolves `vectorcraft-cli`; headless MCP round-trip (tools, draw, text, render, preflight, export, save). |
-| `tests/test_docs.py` | `validate-docs.py` passes offline and `--live` against the real MCP server. |
-| `tests/test_examples.py` | Every example builds end-to-end and produces non-trivial `.vectorcraft` / `.png` / `.svg` with clean preflight. |
+| `tests/test_docs.py` | `validate-docs.py` passes offline; `--live` runs when the installed CLI matches the manifest version, otherwise skips with a clear message. |
+| `tests/test_examples.py` | Every example builds end-to-end, reports clean preflight via its `RESULT_JSON` summary, and produces non-trivial `.vectorcraft` / `.png` / `.svg`. |
 
-> The smoke/example/docs-live tests require VectorCraft 0.26+ installed. On Windows, run with `PYTHONUTF8=1` for clean Unicode output.
+`python tests/run_tests.py -k <substring>` filters tests by id (file, class or method name). CI runs ruff, the offline validator and the test suite on Ubuntu + Windows with Python 3.10/3.12 (`.github/workflows/ci.yml`).
+
+> The smoke/example/docs-live tests require VectorCraft 0.26+ installed; they skip cleanly when `vectorcraft-cli` is absent. On Windows, run with `PYTHONUTF8=1` for clean Unicode output.
 
 ## Maintenance (when VectorCraft updates)
 

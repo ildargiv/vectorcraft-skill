@@ -207,8 +207,10 @@ Return `overflow:true` means lines are clipped → fix before delivery:
 `rainbow|skew|3dRibbon|stairStep|gravity`):
 
 ```json
-{"tool":"add_text","arguments":{"text":"ROUND AND ROUND THE MIDNIGHT SUN","path":14,"mode":"onPath","font":"Montserrat","style":"Bold","size":22,"color":"#3CF2C8","x":0,"y":0}}
+{"tool":"add_text","arguments":{"text":"ROUND AND ROUND THE MIDNIGHT SUN","path":14,"mode":"onPath","font":"Montserrat","size":22,"color":"#3CF2C8","x":0,"y":0}}
 ```
+`add_text` has no `style` argument: weight/tracking are set afterwards with
+`text.setStyle {ids, style:"Bold", tracking}` (see `references/traps.md` §5).
 
 **Outlines (logos, exports without fonts)**: `vc.run("type.createOutlines", {"ids":[id]})` or export with
 `outlineText:true` (SVG). Missing glyphs: `document.fontCoverage {characters}`; spell check:

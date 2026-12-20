@@ -11,7 +11,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import VectorCraft, new_layer, out_dir, text_style  # noqa: E402
+from common import FontBook, VectorCraft, emit_result, new_layer, out_dir, text_style  # noqa: E402
 
 OUT = out_dir("impact-report")
 
@@ -24,14 +24,15 @@ FOREST, DEEP, MINT, LIME, CLAY, MOSS = "#16382B", "#1E5C45", "#A9D5B8", "#C7E06B
 GROTESK, TEXT = "Montserrat", "Inter"
 
 
-def label(vc, text, x, y, size=16, font=TEXT, style="Regular", color=MUTED,
+def label(fonts, text, x, y, size=16, font=TEXT, style="Regular", color=MUTED,
           tracking=0, justify=None, name=None, leading=None):
-    kw = {"justify": justify} if justify else {}
-    if leading is not None:
-        kw["leading"] = leading
-    t = vc.text(text, x, y, font=font, size=size, color=color, name=name, **kw)
-    text_style(vc, t, style=style, tracking=tracking)
-    return t
+    kw = {}
+    if justify:
+        kw["justify"] = justify
+    if name:
+        kw["name"] = name
+    return fonts.text(text, x, y, font, style=style, tracking=tracking, leading=leading,
+                      size=size, color=color, **kw)
 
 
 def card(vc, x, y, w, h, radius=24, fill=CARD, name="Card"):
@@ -111,6 +112,7 @@ def style_graph(vc, gid, bar_colors, axis_col, legend_col):
 
 def build(out=OUT):
     with VectorCraft() as vc:
+        fonts = FontBook(vc)   # resolves Montserrat / Inter or installed fallbacks
         vc.run("file.new", {"width": W, "height": H, "units": "Pixels", "colorMode": "rgb",
                             "rasterEffectsPpi": 150, "name": "Rooted in community — Impact Report 2026"})
         vc.run("layer.setProps", {"id": 1, "name": "01 Paper"})
@@ -127,13 +129,13 @@ def build(out=OUT):
 
         seal(vc, 942, 242)
 
-        label(vc, "IMPACT REPORT  /  2026", 112, 112, size=15, font=GROTESK, style="SemiBold",
+        label(fonts, "IMPACT REPORT  /  2026", 112, 112, size=15, font=GROTESK, style="SemiBold",
               color=MINT, tracking=320)
-        label(vc, "Rooted in", 108, 178, size=92, font=GROTESK, style="ExtraBold", color="#F6F1E4",
+        label(fonts, "Rooted in", 108, 178, size=92, font=GROTESK, style="ExtraBold", color="#F6F1E4",
               tracking=-30)
-        label(vc, "community", 108, 278, size=92, font=GROTESK, style="ExtraBold", color=LIME,
+        label(fonts, "community", 108, 278, size=92, font=GROTESK, style="ExtraBold", color=LIME,
               tracking=-30)
-        label(vc, "1,840 neighbours · 48,200 hours · one greener city.", 112, 388, size=21,
+        label(fonts, "1,840 neighbours · 48,200 hours · one greener city.", 112, 388, size=21,
               font=TEXT, style="Regular", color="#CFE3D2", tracking=10)
 
         # ---------------------------------------------------------- KPI tiles
@@ -149,21 +151,21 @@ def build(out=OUT):
             card(vc, x, cy0, cw, ch, radius=22, name=f"KPI {i + 1}")
             vc.shape("ellipse", x=x + 28, y=cy0 + 28, width=12, height=12, fill=accent,
                      stroke="none", name=f"KPI dot {i + 1}")
-            label(vc, f"0{i + 1}", x + cw - 28, cy0 + 32, size=12, font=GROTESK, style="SemiBold",
+            label(fonts, f"0{i + 1}", x + cw - 28, cy0 + 32, size=12, font=GROTESK, style="SemiBold",
                   color="#A39B8C", tracking=220, justify="right")
-            label(vc, num, x + 28, cy0 + 68, size=62, font=GROTESK, style="ExtraBold", color=numcol,
+            label(fonts, num, x + 28, cy0 + 68, size=62, font=GROTESK, style="ExtraBold", color=numcol,
                   tracking=-30)
-            label(vc, lab, x + 30, cy0 + 130, size=18, font=GROTESK, style="SemiBold", color=INK)
-            label(vc, foot, x + 30, cy0 + 160, size=14, font=TEXT, style="Regular", color=MUTED)
+            label(fonts, lab, x + 30, cy0 + 130, size=18, font=GROTESK, style="SemiBold", color=INK)
+            label(fonts, foot, x + 30, cy0 + 160, size=14, font=TEXT, style="Regular", color=MUTED)
 
         # ---------------------------------------------------------- graph card
         new_layer(vc, "04 Graph")
         card(vc, 64, 684, 664, 552, radius=24, name="Graph card")
-        label(vc, "VOLUNTEER HOURS", 104, 728, size=13, font=GROTESK, style="SemiBold",
+        label(fonts, "VOLUNTEER HOURS", 104, 728, size=13, font=GROTESK, style="SemiBold",
               color=DEEP, tracking=280)
-        label(vc, "Momentum, quarter on quarter", 104, 758, size=27, font=TEXT, style="SemiBold",
+        label(fonts, "Momentum, quarter on quarter", 104, 758, size=27, font=TEXT, style="SemiBold",
               color=INK, tracking=-10)
-        label(vc, "Hours given, 2026", 688, 764, size=14, font=TEXT, style="Medium", color=MUTED,
+        label(fonts, "Hours given, 2026", 688, 764, size=14, font=TEXT, style="Medium", color=MUTED,
               justify="right")
 
         g = vc.call("create_graph", {
@@ -175,21 +177,21 @@ def build(out=OUT):
         # value labels ride just above each restyled bar, centred on it
         bars_info = sorted((vc.inspect(ids=[i])["nodes"][0]["bounds"] for i in g["bars"]["bars"]),
                            key=lambda b: b["x"])
-        for i, (val, b) in enumerate(zip(["820", "1,040", "1,280", "1,490"], bars_info)):
-            label(vc, val, b["x"] + b["width"] / 2, b["y"] - 9, size=13, font=GROTESK, style="Bold",
+        for i, (val, b) in enumerate(zip(["820", "1,040", "1,280", "1,490"], bars_info, strict=True)):
+            label(fonts, val, b["x"] + b["width"] / 2, b["y"] - 9, size=13, font=GROTESK, style="Bold",
                   color=DEEP if i == len(bars_info) - 1 else MUTED, justify="center")
 
         vc.shape("line", x1=104, y1=1200, x2=688, y2=1200, stroke=HAIR, strokeWidth=1.2,
                  name="Card rule")
-        label(vc, "Every season grew. Q4 alone added more hours than all of Q1.", 104, 1216,
+        label(fonts, "Every season grew. Q4 alone added more hours than all of Q1.", 104, 1216,
               size=15, font=TEXT, style="Regular", color=MUTED)
 
         # ---------------------------------------------------------- breakdown card
         new_layer(vc, "05 Breakdown")
         card(vc, 760, 684, 376, 552, radius=24, name="Breakdown card")
-        label(vc, "WHERE THE HOURS WENT", 792, 728, size=13, font=GROTESK, style="SemiBold",
+        label(fonts, "WHERE THE HOURS WENT", 792, 728, size=13, font=GROTESK, style="SemiBold",
               color=DEEP, tracking=260)
-        label(vc, "Four programmes", 792, 758, size=27, font=TEXT, style="SemiBold", color=INK,
+        label(fonts, "Four programmes", 792, 758, size=27, font=TEXT, style="SemiBold", color=INK,
               tracking=-10)
 
         rows = [
@@ -202,8 +204,8 @@ def build(out=OUT):
         bar_x, bar_w = 792, 312
         for i, (name, pct, col) in enumerate(rows):
             y = by + i * 86
-            label(vc, name, bar_x, y, size=16, font=TEXT, style="SemiBold", color=INK)
-            label(vc, f"{pct}%", bar_x + bar_w, y - 2, size=20, font=GROTESK, style="ExtraBold",
+            label(fonts, name, bar_x, y, size=16, font=TEXT, style="SemiBold", color=INK)
+            label(fonts, f"{pct}%", bar_x + bar_w, y - 2, size=20, font=GROTESK, style="ExtraBold",
                   color=col, justify="right")
             vc.shape("rectangle", x=bar_x, y=y + 30, width=bar_w, height=14, fill="#ECE6D8",
                      stroke="none", name=f"{name} track")
@@ -212,35 +214,43 @@ def build(out=OUT):
 
         vc.shape("line", x1=792, y1=1186, x2=1104, y2=1186, stroke=HAIR, strokeWidth=1.2,
                  name="Breakdown rule")
-        label(vc, "48,200 h", 792, 1202, size=22, font=GROTESK, style="ExtraBold", color=INK,
+        label(fonts, "48,200 h", 792, 1202, size=22, font=GROTESK, style="ExtraBold", color=INK,
               tracking=-10)
-        label(vc, "312 projects · 3,100 volunteers", 1104, 1208, size=14, font=TEXT,
+        label(fonts, "312 projects · 3,100 volunteers", 1104, 1208, size=14, font=TEXT,
               style="Regular", color=MUTED, justify="right")
 
         # ---------------------------------------------------------- footer
         new_layer(vc, "06 Footer")
-        label(vc, "“Thank you to everyone who showed up, week after week.”", 64, 1300, size=24,
+        label(fonts, "“Thank you to everyone who showed up, week after week.”", 64, 1300, size=24,
               font=TEXT, style="Medium", color=INK, tracking=-6)
-        label(vc, "— Amara Osei, Community Director", 64, 1342, size=15, font=TEXT,
+        label(fonts, "— Amara Osei, Community Director", 64, 1342, size=15, font=TEXT,
               style="Regular", color=MUTED)
         vc.shape("line", x1=64, y1=1370, x2=1136, y2=1370, stroke="#D3CBB9", strokeWidth=1.2,
                  name="Footer rule")
-        label(vc, "COMMUNITY TRUST  ·  IMPACT REPORT 2026", 64, 1382, size=12, font=GROTESK,
+        label(fonts, "COMMUNITY TRUST  ·  IMPACT REPORT 2026", 64, 1382, size=12, font=GROTESK,
               style="SemiBold", color=MUTED, tracking=260)
-        label(vc, "01 / 12", 1136, 1382, size=12, font=GROTESK, style="SemiBold", color=MUTED,
+        label(fonts, "01 / 12", 1136, 1382, size=12, font=GROTESK, style="SemiBold", color=MUTED,
               tracking=200, justify="right")
 
         # ---------------------------------------------------------- look & deliver
         vc.preview(os.path.join(out, "preview.png"), max_side=900)
         pre = vc.run("document.preflight", {"output": "screen"})
         bad = [f for f in pre.get("findings", []) if f.get("severity", "error") != "info"]
-        print("layers:", [l["name"] for l in vc.inspect(depth=0)["layers"]])
+        print("layers:", [layer["name"] for layer in vc.inspect(depth=0)["layers"]])
         print("graph bars restyled:", g["bars"]["count"])
         print("preflight:", [(c["kind"], c["status"]) for c in pre["checks"]], "| findings:", len(bad))
         print("native:", vc.save(os.path.join(out, "rooted-in-community.vectorcraft"), preview=True))
         print("png:   ", vc.export(os.path.join(out, "rooted-in-community.png"), scale=1))
         print("svg:   ", vc.export(os.path.join(out, "rooted-in-community.svg"), outline_text=True))
-    return out
+        files = {
+            "native": os.path.join(out, "rooted-in-community.vectorcraft"),
+            "png": os.path.join(out, "rooted-in-community.png"),
+            "svg": os.path.join(out, "rooted-in-community.svg"),
+            "preview": os.path.join(out, "preview.png"),
+        }
+        result = emit_result(out, pre, files, graph_bars=g["bars"]["count"],
+                             fonts={f: fonts.family(f) for f in (GROTESK, TEXT)})
+    return result
 
 
 if __name__ == "__main__":

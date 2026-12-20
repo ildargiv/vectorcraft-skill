@@ -14,7 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import VectorCraft, new_layer, out_dir, text_style  # noqa: E402
+from common import FontBook, VectorCraft, emit_result, new_layer, out_dir  # noqa: E402
 
 OUT = out_dir("logo-sheet")
 
@@ -28,11 +28,11 @@ HAIR = "#DDD2C1"
 GROTESK, TEXT, SERIF = "Montserrat", "Inter", "Bodoni Bd BT"
 
 
-def label(vc, text, x, y, size=16, font=TEXT, style="Regular", color=MUTED,
+def label(fonts, text, x, y, size=16, font=TEXT, style="Regular", color=MUTED,
           tracking=0, justify=None):
-    t = vc.text(text, x, y, font=font, size=size, color=color, justify=justify)
-    text_style(vc, t, style=style, tracking=tracking)
-    return t
+    kw = {"justify": justify} if justify else {}
+    return fonts.text(text, x, y, font, style=style, tracking=tracking, size=size,
+                      color=color, **kw)
 
 
 # ------------------------------------------------------------------ the three concepts
@@ -66,6 +66,7 @@ def acorn(vc, cx, cy, color, paper):
 
 def build(out=OUT):
     with VectorCraft() as vc:
+        fonts = FontBook(vc)   # resolves Montserrat / Inter / Bodoni or installed fallbacks
         vc.run("file.new", {"width": W, "height": H, "units": "Pixels", "colorMode": "rgb",
                             "rasterEffectsPpi": 150, "name": "North & Oak — logo sheet"})
         vc.run("layer.setProps", {"id": 1, "name": "01 Paper"})
@@ -74,10 +75,10 @@ def build(out=OUT):
         vc.shape("rectangle", x=0, y=0, width=W, height=H, fill=PAPER, stroke="none", name="Paper")
 
         new_layer(vc, "02 Header")
-        label(vc, "IDENTITY EXPLORATION  /  01", 80, 82, size=16, font=GROTESK, style="SemiBold",
+        label(fonts, "IDENTITY EXPLORATION  /  01", 80, 82, size=16, font=GROTESK, style="SemiBold",
               color=MUTED, tracking=300)
-        label(vc, "North & Oak", 80, 152, size=60, font=SERIF, style="Bold", color=INK, tracking=0)
-        label(vc, "Specialty coffee roasters — three black-first directions", 1520, 146,
+        label(fonts, "North & Oak", 80, 152, size=60, font=SERIF, style="Bold", color=INK, tracking=0)
+        label(fonts, "Specialty coffee roasters — three black-first directions", 1520, 146,
               size=20, font=TEXT, style="Medium", color=MUTED, tracking=0, justify="right")
         vc.shape("line", x1=80, y1=182, x2=1520, y2=182, stroke=HAIR, strokeWidth=1.5, name="Header rule")
 
@@ -87,16 +88,16 @@ def build(out=OUT):
         card_w, card_h, card_y = 448, 420, 214
         cards = [
             (80, "A — SUMMIT RING", "Circular seal. The ridge and sun sit inside the ring."),
-            (576, "B — ACORN", "The oak in the name ? one bold, ownable silhouette."),
+            (576, "B — ACORN", "The oak in the name — one bold, ownable silhouette."),
             (1072, "C — WORDMARK", "Bodoni caps between hairlines: quiet, confident."),
         ]
         for i, (cx0, title, caption) in enumerate(cards):
             card = vc.shape("rectangle", x=cx0, y=card_y, width=card_w, height=card_h,
                             fill=WHITE, stroke=HAIR, strokeWidth=1, name=f"Card {chr(65 + i)}")
             vc.effect("stylize.roundCorners", ids=[card["id"]], params={"radius": 18})
-            label(vc, title, cx0 + 32, card_y + 46, size=15, font=GROTESK, style="Bold",
+            label(fonts, title, cx0 + 32, card_y + 46, size=15, font=GROTESK, style="Bold",
                   color=INK, tracking=180)
-            label(vc, caption, cx0 + 32, card_y + 392, size=15, color=MUTED)
+            label(fonts, caption, cx0 + 32, card_y + 392, size=15, color=MUTED)
             vc.shape("line", x1=cx0 + 32, y1=card_y + 66, x2=cx0 + card_w - 32, y2=card_y + 66,
                      stroke="#EFE7DA", strokeWidth=1, name="Card rule")
 
@@ -110,12 +111,15 @@ def build(out=OUT):
 
         # C · wordmark
         cx = 1072 + 224
-        label(vc, "SPECIALTY COFFEE ROASTERS", cx, cy - 92, size=12, font=GROTESK, style="Medium",
+        label(fonts, "SPECIALTY COFFEE ROASTERS", cx, cy - 92, size=12, font=GROTESK, style="Medium",
               color=INK, tracking=320, justify="center")
         vc.shape("line", x1=cx - 96, y1=cy - 70, x2=cx + 96, y2=cy - 70, stroke=INK, strokeWidth=1.2, name="Rule top")
-        label(vc, "NORTH", cx, cy + 22, size=80, font=SERIF, style="Bold", color=INK, tracking=20, justify="center")
-        label(vc, "& OAK", cx, cy + 102, size=80, font=SERIF, style="Bold", color=INK, tracking=20, justify="center")
-        vc.shape("line", x1=cx - 96, y1=cy + 126, x2=cx + 96, y2=cy + 126, stroke=INK, strokeWidth=1.2, name="Rule bottom")
+        label(fonts, "NORTH", cx, cy + 22, size=80, font=SERIF, style="Bold", color=INK, tracking=20,
+              justify="center")
+        label(fonts, "& OAK", cx, cy + 102, size=80, font=SERIF, style="Bold", color=INK, tracking=20,
+              justify="center")
+        vc.shape("line", x1=cx - 96, y1=cy + 126, x2=cx + 96, y2=cy + 126, stroke=INK, strokeWidth=1.2,
+                 name="Rule bottom")
 
         # ---------------------------------------------------------- chosen direction, in colour
         new_layer(vc, "04 Selected lockup")
@@ -123,42 +127,52 @@ def build(out=OUT):
                         name="Selected band")
         vc.effect("stylize.roundCorners", ids=[band["id"]], params={"radius": 28})
 
-        label(vc, "SELECTED DIRECTION — A, IN COLOUR", 128, 726, size=14, font=GROTESK, style="SemiBold",
+        label(fonts, "SELECTED DIRECTION — A, IN COLOUR", 128, 726, size=14, font=GROTESK, style="SemiBold",
               color=SAND, tracking=280)
         summit_ring(vc, 200, 800, PAPER, scale=0.42)
         # swap the sun dot to clay on the small lockup by drawing it over the paper one
         vc.shape("ellipse", x=200 + 16 * 0.42, y=800 - 68 * 0.42, width=28 * 0.42, height=28 * 0.42,
                  fill=CLAY, stroke="none", name="Sun — clay")
-        label(vc, "NORTH & OAK", 272, 800, size=56, font=GROTESK, style="ExtraBold", color=PAPER, tracking=60)
-        label(vc, "SPECIALTY COFFEE ROASTERS  ·  EST. 2026", 276, 848, size=15, font=GROTESK,
+        label(fonts, "NORTH & OAK", 272, 800, size=56, font=GROTESK, style="ExtraBold", color=PAPER, tracking=60)
+        label(fonts, "SPECIALTY COFFEE ROASTERS  ·  EST. 2026", 276, 848, size=15, font=GROTESK,
               style="Medium", color=SAND, tracking=280)
 
         # palette tokens
-        label(vc, "PALETTE TOKENS", 1286, 736, size=13, font=GROTESK, style="SemiBold", color=SAND, tracking=240)
+        label(fonts, "PALETTE TOKENS", 1286, 736, size=13, font=GROTESK, style="SemiBold", color=SAND, tracking=240)
         chips = [(PAPER, "#F5EFE6"), (CLAY, "#C97B5A"), (GREEN, "#2F6B4F"), (INK, "#1F1B16")]
         for i, (col, text) in enumerate(chips):
             x = 1292 + i * 58
             vc.shape("ellipse", x=x, y=774, width=36, height=36, fill=col, stroke=SAND,
                      strokeWidth=1.5, name=f"Chip {text}")
-            label(vc, text, x + 18, 838, size=11, font=TEXT, style="Regular", color=SAND, tracking=40, justify="center")
+            label(fonts, text, x + 18, 838, size=11, font=TEXT, style="Regular", color=SAND, tracking=40,
+                  justify="center")
 
         # ---------------------------------------------------------- footer
         new_layer(vc, "05 Footer")
-        label(vc, "Black-first tests — 16 px legibility, one colour, reversed, squint, mirror, shelf.",
+        label(fonts, "Black-first tests — 16 px legibility, one colour, reversed, squint, mirror, shelf.",
               80, 954, size=15, color=MUTED)
-        label(vc, "Night Green #2F6B4F  ·  Clay #C97B5A  ·  Paper #F5EFE6  ·  Ink #1F1B16",
+        label(fonts, "Night Green #2F6B4F  ·  Clay #C97B5A  ·  Paper #F5EFE6  ·  Ink #1F1B16",
               1520, 954, size=15, font=TEXT, style="Medium", color=MUTED, tracking=20, justify="right")
 
         # ---------------------------------------------------------- look & deliver
         vc.preview(os.path.join(out, "preview.png"), max_side=900)
         pre = vc.run("document.preflight", {"output": "screen"})
         bad = [f for f in pre.get("findings", []) if f.get("severity", "error") != "info"]
-        print("layers:", [l["name"] for l in vc.inspect(depth=0)["layers"]])
+        print("layers:", [layer["name"] for layer in vc.inspect(depth=0)["layers"]])
         print("preflight:", [(c["kind"], c["status"]) for c in pre["checks"]], "| findings:", len(bad))
         print("native:", vc.save(os.path.join(out, "north-and-oak-logo-sheet.vectorcraft"), preview=True))
         print("png:   ", vc.export(os.path.join(out, "north-and-oak-logo-sheet.png"), scale=1))
         print("svg:   ", vc.export(os.path.join(out, "north-and-oak-logo-sheet.svg"), outline_text=True))
-    return out
+        files = {
+            "native": os.path.join(out, "north-and-oak-logo-sheet.vectorcraft"),
+            "png": os.path.join(out, "north-and-oak-logo-sheet.png"),
+            "svg": os.path.join(out, "north-and-oak-logo-sheet.svg"),
+            "preview": os.path.join(out, "preview.png"),
+        }
+        result = emit_result(out, pre, files,
+                             layers=[layer["name"] for layer in vc.inspect(depth=0)["layers"]],
+                             fonts={f: fonts.family(f) for f in (GROTESK, TEXT, SERIF)})
+    return result
 
 
 if __name__ == "__main__":

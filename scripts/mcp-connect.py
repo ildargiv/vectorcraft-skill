@@ -32,10 +32,13 @@ Force a private headless session (never touches the person's open window):
 Environment overrides
 ---------------------
     VECTORCRAFT_CLI             full path to vectorcraft-cli.exe (or its folder)
-    VECTORCRAFT_MCP_MODE        "live" (default) | "headless"
+    VECTORCRAFT_MCP_MODE        "live" (default) | "headless"; anything else is
+                                rejected with exit code 2 (no silent fallback)
     VECTORCRAFT_MCP_WHEN_CLOSED launch | headless | error
-    VECTORCRAFT_MCP_ARGS        extra CLI arguments, shell-split (e.g.
-                                "--automation-read-root D:/job --automation-write-root D:/job/out")
+    VECTORCRAFT_MCP_ARGS        extra CLI arguments, split shell-style on POSIX
+                                and quote-aware on Windows (backslashes kept,
+                                surrounding quotes stripped), e.g.
+                                "--automation-read-root D:/job --automation-write-root D:/job/out"
     VECTORCRAFT_MCP_DEBUG=1     log the resolved command to stderr and to
                                 %TEMP%\opencode\vectorcraft-mcp.log
 
@@ -50,90 +53,105 @@ from __future__ import annotations
 
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 
-EXE = ".exe" if os.name == "nt" else ""
-CLI_NAMES = ("vectorcraft-cli" + EXE, "vectorcraft-cli")
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from vc import find_cli  # noqa: E402  (single shared implementation)
+
+HEADLESS_MODES = {"headless", "private", "isolated", "1", "true", "yes", "on"}
+LIVE_MODES = {"", "live", "window", "attach", "0", "false", "no", "off"}
+WHEN_CLOSED_VALUES = {"", "launch", "headless", "error"}
 
 
-def _candidate_cli_paths() -> list[str]:
-    """Every place a VectorCraft CLI is known to live, most likely first."""
-    cands: list[str] = []
-    if os.name == "nt":
-        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
-        local = os.environ.get("LOCALAPPDATA", "")
-        cands += [
-            os.path.join(pf, "VectorCraft", "vectorcraft-cli.exe"),
-            os.path.join(pf86, "VectorCraft", "vectorcraft-cli.exe"),
-            os.path.join(local, "Programs", "VectorCraft", "vectorcraft-cli.exe"),
-            os.path.join(local, "Programs", "ArtCraft", "VectorCraft", "vectorcraft-cli.exe"),
-            os.path.join(local, "ArtCraft", "VectorCraft", "vectorcraft-cli.exe"),
-        ]
-    elif sys.platform == "darwin":
-        cands += [
-            "/Applications/VectorCraft.app/Contents/MacOS/vectorcraft-cli",
-            os.path.expanduser("~/Applications/VectorCraft.app/Contents/MacOS/vectorcraft-cli"),
-        ]
-    else:
-        cands += [
-            "/opt/vectorcraft/vectorcraft-cli",
-            "/usr/local/bin/vectorcraft-cli",
-            os.path.expanduser("~/.local/bin/vectorcraft-cli"),
-        ]
-    return cands
+def split_args(text: str) -> list[str]:
+    """Split VECTORCRAFT_MCP_ARGS: POSIX shlex, or quote-aware on Windows.
 
-
-def find_cli() -> str | None:
-    """Resolve vectorcraft-cli: env override → PATH → known install dirs."""
-    override = os.environ.get("VECTORCRAFT_CLI", "").strip().strip('"')
-    if override:
-        if os.path.isdir(override):
-            for name in CLI_NAMES:
-                p = os.path.join(override, name)
-                if os.path.isfile(p):
-                    return p
-        elif os.path.isfile(override):
-            return override
+    On Windows ``shlex.split(..., posix=False)`` keeps the surrounding quotes in
+    the token (``'"D:\\my job"'``), which breaks CLI path arguments. This parser
+    strips quotes, keeps backslashes and joins adjacent quoted/unquoted chunks.
+    """
+    if os.name != "nt":
+        try:
+            return shlex.split(text)
+        except ValueError:
+            return text.split()
+    tokens: list[str] = []
+    cur: list[str] = []
+    quote: str | None = None
+    for ch in text:
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                cur.append(ch)
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch.isspace():
+            if cur:
+                tokens.append("".join(cur))
+                cur = []
         else:
-            found = shutil.which(override)
-            if found:
-                return found
-    for name in CLI_NAMES:
-        found = shutil.which(name)
-        if found:
-            return found
-    for p in _candidate_cli_paths():
-        if os.path.isfile(p):
-            return p
-    return None
+            cur.append(ch)
+    if cur:
+        tokens.append("".join(cur))
+    return tokens
 
 
 def build_args(cli: str, own_args: list[str]) -> list[str]:
-    """Compose the CLI argv for ``mcp`` from env and pass-through flags."""
-    mode = os.environ.get("VECTORCRAFT_MCP_MODE", "live").strip().lower()
-    headless = mode in ("headless", "private", "isolated", "1", "true")
+    """Compose the CLI argv for ``mcp`` from env and pass-through flags.
+
+    Raises ValueError for unknown VECTORCRAFT_MCP_MODE / VECTORCRAFT_MCP_WHEN_CLOSED
+    values instead of silently falling back to live-window control.
+    """
+    raw_mode = os.environ.get("VECTORCRAFT_MCP_MODE", "").strip().lower()
+    if raw_mode in HEADLESS_MODES:
+        headless = True
+    elif raw_mode in LIVE_MODES:
+        headless = False
+    else:
+        raise ValueError(
+            f"invalid VECTORCRAFT_MCP_MODE={raw_mode!r}; expected 'live' or 'headless'"
+        )
     when_closed = os.environ.get("VECTORCRAFT_MCP_WHEN_CLOSED", "").strip().lower()
+    if when_closed not in WHEN_CLOSED_VALUES:
+        raise ValueError(
+            f"invalid VECTORCRAFT_MCP_WHEN_CLOSED={when_closed!r}; expected launch, headless or error"
+        )
     extra: list[str] = []
     env_args = os.environ.get("VECTORCRAFT_MCP_ARGS", "").strip()
     if env_args:
-        try:
-            extra += shlex.split(env_args, posix=(os.name != "nt"))
-        except ValueError:
-            extra += env_args.split()
+        extra += split_args(env_args)
 
     # Pass-through flags given to this launcher itself.
-    for a in own_args:
+    i = 0
+    while i < len(own_args):
+        a = own_args[i]
         if a in ("--headless", "--private"):
             headless = True
         elif a in ("--live",):
             headless = False
         elif a.startswith("--when-closed="):
-            when_closed = a.split("=", 1)[1]
+            when_closed = a.split("=", 1)[1].strip().lower()
+            if when_closed not in WHEN_CLOSED_VALUES:
+                raise ValueError(
+                    f"invalid --when-closed={when_closed!r}; expected launch, headless or error"
+                )
+        elif a == "--when-closed":
+            if i + 1 >= len(own_args):
+                raise ValueError("--when-closed requires a value: launch, headless or error")
+            when_closed = own_args[i + 1].strip().lower()
+            if when_closed not in WHEN_CLOSED_VALUES:
+                raise ValueError(
+                    f"invalid --when-closed={when_closed!r}; expected launch, headless or error"
+                )
+            i += 1
         else:
             extra.append(a)
+        i += 1
 
     args = [cli, "mcp"]
     if headless:
@@ -174,13 +192,24 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 127
 
-    args = build_args(cli, own_args)
+    try:
+        args = build_args(cli, own_args)
+    except ValueError as exc:
+        print(f"vectorcraft launcher: {exc}", file=sys.stderr)
+        return 2
 
     if "--print" in own_args or "--print-command" in own_args:
         args = [a for a in args if a not in ("--print", "--print-command")]
         print(subprocess.list2cmdline(args) if os.name == "nt" else " ".join(shlex.quote(a) for a in args))
         return 0
 
+    if "--headless" not in args:
+        print(
+            "[vectorcraft-mcp] live mode: attaches to the open VectorCraft window when "
+            "AI Integrations are enabled (otherwise headless). "
+            "Set VECTORCRAFT_MCP_MODE=headless for a private session.",
+            file=sys.stderr, flush=True,
+        )
     _debug("exec: " + (subprocess.list2cmdline(args) if os.name == "nt" else " ".join(args)))
 
     # Inherit the parent's stdio verbatim: no pipes, nothing to dead-lock,

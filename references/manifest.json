@@ -16,7 +16,7 @@
     "mcp_prompts": 8,
     "mcp_resources": 4,
     "references": 12,
-    "examples": 1
+    "examples": 4
   },
   "files": [
     "commands-index.md",
@@ -120,6 +120,9 @@
     "window"
   ],
   "examples": [
-    "aurora-poster/build.py"
+    "aurora-poster",
+    "icon-set",
+    "impact-report",
+    "logo-sheet"
   ]
 }

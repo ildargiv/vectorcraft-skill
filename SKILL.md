@@ -8,10 +8,10 @@ description: Профессиональный векторный дизайн в
 **VectorCraft 0.26.0** — профессиональный векторный редактор (аналог Illustrator) с движком в
 `vectorcraft-cli`. MCP-сервер `vectorcraft-cli mcp` даёт 34 инструмента и доступ ко всей библиотеке команд
 движка (**1 719 команд в 84 пространствах имён**, 134 live-эффекта, 36 читаемых / 24 записываемых формата,
-167 локальных шрифтов). Этого достаточно, чтобы сделать постер, фирменный стиль, иконки, иллюстрацию,
+167 шрифтов на машине-эталоне — машино-зависимо, всегда проверяй `text.fontList`). Этого достаточно, чтобы сделать постер, фирменный стиль, иконки, иллюстрацию,
 инфографику, упаковку или паттерн — и отдать их в SVG, PDF, PNG, AI, EPS и `.vectorcraft`.
 
-> English version: [SKILL.en.md](SKILL.en.md). Эта русская версия — каноническая и более подробная.
+> English version: [SKILL.en.md](SKILL.en.md). Эта русская версия — каноническая; английская повторяет её структуру и содержание.
 
 **Главный принцип скилла:** сначала идея и арт-направление, потом — *меньше, но лучше*, и каждый
 значимый шаг заканчивается **взглядом на результат** (`render_preview`), критикой и правкой. Команды —
@@ -398,10 +398,19 @@ JetBrains Mono (техно/подписи).
 ## 13. Скрипты, примеры, воспроизводимость
 
 - `scripts/vc.py` — лёгкий Python-клиент к тому же MCP (headless по умолчанию): `VectorCraft()` c
-  `call/run/batch/shape/path/text/effect/inspect/preview/save/export`. CLI: `python scripts\vc.py tools|run|call|preview`.
+  `call/run/batch/shape/path/text/effect/inspect/preview/save/export`; таймаут запроса, ретрай
+  транзиентной ошибки `engine is busy`, потокобезопасность. `vc.text(..., style=..., name=...)` —
+  удобные аргументы: применяются через `text.setStyle` / `object.setProps`. CLI: `python scripts\vc.py tools|run|call|preview`.
 - `examples/aurora-poster/build.py` — проверенный эталон (1080×1350: градиентное небо, 52 звезды одним
-  батчем, три размытые ленты-сияния, ореол и луна, три плана гор, типографика Montserrat, экспорт
+  батчем, три размытые ленты-сияния, ореол и луна, три плана гор, типографика, экспорт
   `.vectorcraft` + PNG + SVG). Запуск: `python examples\aurora-poster\build.py` (результаты в `out/`).
+  Ещё три примера — `examples/logo-sheet`, `examples/icon-set`, `examples/impact-report`. Общий
+  `examples/common.py` даёт `FontBook`: предпочитаемые шрифты (Montserrat / Inter / Bodoni) проверяются
+  через `text.fontList` и при отсутствии заменяются установленным семейством с ближайшим начертанием, а
+  каждый пример печатает `RESULT_JSON:` для тестов.
+- `tests/` — `unittest`-набор: офлайн-юнит-тесты клиента и лаунчера на фейковом MCP-сервере
+  (`tests/fake_mcp_server.py`), запуск сниппета из README, smoke/docs/example-тесты (последние требуют
+  установленный VectorCraft 0.26 и иначе пропускаются). Запуск: `python tests\run_tests.py [-k шаблон]`.
 - `scripts/refresh-reference.py` — перегенерировать `references/` из установленного движка (после
   обновления VectorCraft): команды, MCP-инструменты, эффекты, форматы, шрифты, manifest.
 - `scripts/validate-docs.py [--live]` — гейт качества документации: обязательные файлы, согласованность
@@ -436,27 +445,13 @@ JetBrains Mono (техно/подписи).
 
 Разбор 40+ репозиториев GitHub (skill-ы Anthropic canvas-design, logo-design-skill, huashu-design, oil-ui,
 ui-ux-pro-max, design-extract; MCP-серверы mcp-for-blender, Figma-Context-MCP, penpot-mcp, drawio-mcp,
-op-studio, svgdiagram, iso-topology, excalidraw-mcp, photoshop-mcp, illustrator-mcp-server и др.) — в
-[references/competitors.md](references/competitors.md). Что взято и почему скилл сильнее:
+op-studio, svgdiagram, photoshop-mcp, illustrator-mcp-server и др.) и таблица «идея → источник → что взято» —
+в [references/competitors.md](references/competitors.md).
 
-| Идея | Источник | В этом скилле |
-|---|---|---|
-| Манифест арт-направления, «уточняй, а не добавляй» | canvas-design | Фаза 0 и Фаза 5 протокола; `design-craft.md` §1, §10 |
-| Исследование 6 → 3 → 1, north star, 3 направления рядом | huashu-design, oil-ui | Открытый бриф (§4), W2, `workflows.md` |
-| Логотип: чёрно-белый first, 16 px/инверсия/прищур/зеркало/полка, чекпойнт STOP | logo-design-skill | W2, `design-craft.md` §9 |
-| Библиотека стилей с рецептами, `DESIGN.md`-токены | huashu-design, ui-ux-pro-max, oil-ui, design-extract | §6 стилей; §11 токенов |
-| Живое управление приложением + `look`-верификация | mcp-for-blender, excalidraw-mcp, figwright | Живое окно, `render_preview`/`ui_screenshot` в каждом цикле |
-| Компактные выборки состояния (экономия контекста) | mcp-for-blender, Figma-Context-MCP | `doc_inspect` с `depth/kind/ids/limit`, `document.find/node` |
-| 34 инструмента + поиск по 1 719 командам вместо стены из 100+ инструментов | урок photoshop-mcp / adobe-mcp | `command_list {filter, query, menu, brief}`, генерируемые справочники |
-| Детерминированные рецепты и шаблоны | svgdiagram, drawio-mcp | `cookbook.md` (всё проверено), `vc.py`, батчи, пример |
-| Вторая правка сохраняет id, объясняет изменения | iso-topology | W11, §4 |
-| Гейты «Дизайнер → Ревьюер → Корректор» | scientific-illustrator | Рубрика + preflight/spelling/overflow |
-| Редактируемый результат, а не «запечённый» растр | genai-mesh-gradient | Live-эффекты, `outlineText` только на экспорте |
-
-**Итог:** полноценный профессиональный движок (1 719 команд, 24 формата экспорта, CMYK/preflight, 134
-live-эффекта, 167 шрифтов) + 34 MCP-инструмента с алиасами и живым окном + ремесло, написанное под глаголы
-VectorCraft + обязательный цикл визуальной проверки + проверенные на 0.26 рецепты + воспроизводимость
-(`vc.py`, регенерация справочников, валидатор).
+**Итог:** профессиональный движок (1 719 команд, 24 формата экспорта, CMYK/preflight, 134 live-эффекта,
+167 шрифтов на эталонной машине) + 34 MCP-инструмента с алиасами и живым окном + ремесло, написанное под
+глаголы VectorCraft + обязательный цикл визуальной проверки + проверенные на 0.26 рецепты +
+воспроизводимость (`vc.py`, регенерация справочников, валидатор, офлайн-тесты).
 
 ---
 

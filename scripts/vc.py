@@ -11,6 +11,7 @@ can do too — deterministically, without an LLM in the loop.
         vc.run("file.new", {"width": 1080, "height": 1350, "units": "Pixels"})
         vc.shape("rectangle", x=0, y=0, width=1080, height=1350,
                  fill="#0b1030", stroke="none", name="Sky")
+        # style= is a convenience: vc.text() applies it via text.setStyle
         title = vc.text("AURORA", 68, 410, font="Montserrat", style="Black",
                         size=196, color="#f7f3ea")
         vc.effect("stylize.dropShadow", ids=[title["id"]],
@@ -23,7 +24,7 @@ can do too — deterministically, without an LLM in the loop.
 Command line:
     python vc.py tools
     python vc.py run document.formats
-    python vc.py call doc_inspect "{\"depth\": 1}"
+    python vc.py call doc_inspect "{\\"depth\\": 1}"
     python vc.py preview out.png
 Add --live to attach to the open VectorCraft window instead of --headless.
 """
@@ -32,18 +33,21 @@ from __future__ import annotations
 import base64
 import json
 import os
+import queue
+import re
 import shutil
 import subprocess
 import sys
 import threading
+import time
 
-__all__ = ["VectorCraft", "VectorCraftError", "find_cli", "LIVE", "HEADLESS"]
+__all__ = ["VectorCraft", "VectorCraftError", "find_cli", "cli_version", "LIVE", "HEADLESS"]
 
 LIVE, HEADLESS = "live", "headless"
 _EXT_FORMAT = {
     ".vectorcraft": "vectorcraft", ".drawcraft": "vectorcraft",
     ".svg": "svg", ".svgz": "svgz", ".pdf": "pdf", ".ai": "ai", ".eps": "eps",
-    ".png": "png", ".jpg": "jpg", ".jpeg": "jpg", ".gif": "gif", ".webp": "webp",
+    ".png": "png", ".png8": "png8", ".jpg": "jpg", ".jpeg": "jpg", ".gif": "gif", ".webp": "webp",
     ".tif": "tiff", ".tiff": "tiff", ".bmp": "bmp",
     ".vctemplate": "template", ".txt": "txt", ".dxf": "dxf", ".emf": "emf",
     ".wmf": "wmf", ".hpgl": "hpgl", ".plt": "hpgl", ".tga": "tga", ".psd": "psd",
@@ -73,11 +77,18 @@ def _candidate_cli_paths() -> list[str]:
             "/Applications/VectorCraft.app/Contents/MacOS/vectorcraft-cli",
             os.path.expanduser("~/Applications/VectorCraft.app/Contents/MacOS/vectorcraft-cli"),
         ]
-    return ["/opt/vectorcraft/vectorcraft-cli", "/usr/local/bin/vectorcraft-cli"]
+    return [
+        "/opt/vectorcraft/vectorcraft-cli",
+        "/usr/local/bin/vectorcraft-cli",
+        os.path.expanduser("~/.local/bin/vectorcraft-cli"),
+    ]
 
 
 def find_cli() -> str | None:
-    """Locate vectorcraft-cli.exe: VECTORCRAFT_CLI → PATH → known install dirs."""
+    """Locate vectorcraft-cli: VECTORCRAFT_CLI → PATH → known install dirs.
+
+    Single source of truth shared by scripts/mcp-connect.py and the examples.
+    """
     override = os.environ.get("VECTORCRAFT_CLI", "").strip().strip('"')
     if override:
         if os.path.isdir(override):
@@ -101,6 +112,29 @@ def find_cli() -> str | None:
     return None
 
 
+def decode_output(data: bytes) -> str:
+    """Decode CLI stdout: UTF-8 (with/without BOM) or UTF-16 (PowerShell redirects)."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data.decode("utf-8-sig", errors="replace")
+    return data.decode("utf-8", errors="replace")
+
+
+def cli_version(cli: str | None = None) -> str:
+    """Version reported by ``vectorcraft-cli --version`` (e.g. ``"0.26.0"``), or ``"unknown (...)"``."""
+    path = cli or find_cli()
+    if not path:
+        return "unknown (vectorcraft-cli not found)"
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, timeout=30)
+        text = decode_output(out.stdout).strip() or decode_output(out.stderr).strip()
+        m = re.search(r"vectorcraft[^\d\n]*(\d+\.\d+\.\d+)", text, re.I) or re.search(r"(\d+\.\d+\.\d+)", text)
+        return m.group(1) if m else text
+    except Exception as exc:  # pragma: no cover
+        return f"unknown ({exc})"
+
+
 class VectorCraft:
     """One VectorCraft MCP session (headless by default).
 
@@ -112,96 +146,182 @@ class VectorCraft:
         "live" runs plain ``vectorcraft-cli mcp``, which attaches to the open
         app when AI Integrations are enabled and otherwise behaves as the CLI
         decides.
-    cli : path to vectorcraft-cli (default: :func:`find_cli`).
+    cli : path to vectorcraft-cli (default: :func:`find_cli`), or an argv list
+        such as ``[sys.executable, "fake_server.py"]`` (used by the unit tests).
     extra_args : extra CLI flags, e.g. ["--automation-read-root", "D:/job"].
+    timeout : seconds to wait for one JSON-RPC response (``None`` = forever).
+    busy_retries : how many times to retry a transient ``engine is busy`` error.
+    busy_backoff : first retry delay in seconds (doubles on each retry).
+
+    Instances are safe to share between threads: every request/response pair is
+    serialized with a re-entrant lock.
     """
 
-    def __init__(self, mode: str = HEADLESS, cli: str | None = None, extra_args: list[str] | None = None):
-        self.cli = cli or find_cli()
-        if not self.cli:
-            raise VectorCraftError(
-                "vectorcraft-cli not found; install VectorCraft 0.26+ or set VECTORCRAFT_CLI"
-            )
+    def __init__(self, mode: str = HEADLESS, cli: str | list[str] | tuple[str, ...] | None = None,
+                 extra_args: list[str] | None = None, timeout: float | None = 120.0,
+                 busy_retries: int = 4, busy_backoff: float = 0.25):
+        if mode not in (HEADLESS, LIVE):
+            raise VectorCraftError(f"mode must be {HEADLESS!r} or {LIVE!r}, got {mode!r}")
+        if isinstance(cli, (list, tuple)):
+            base = [str(a) for a in cli]
+            if not base:
+                raise VectorCraftError("cli argv list is empty")
+        else:
+            cli_path = cli or find_cli()
+            if not cli_path:
+                raise VectorCraftError(
+                    "vectorcraft-cli not found; install VectorCraft 0.26+ or set VECTORCRAFT_CLI"
+                )
+            base = [cli_path]
+        self.cli = base[0]
         self.mode = mode
+        self.timeout = timeout
+        self.busy_retries = max(0, int(busy_retries))
+        self.busy_backoff = max(0.0, float(busy_backoff))
         self.images: list[dict] = []      # images returned by the last call: {mimeType, data(bytes)}
         self.last_text: str = ""          # raw text of the last tool result
-        args = [self.cli, "mcp"] + (["--headless"] if mode == HEADLESS else []) + list(extra_args or [])
+        self.server_info: dict = {}       # serverInfo from the initialize result
+        self.protocol_version: str = ""
+        self._lock = threading.RLock()
+        self._lines: queue.Queue = queue.Queue()
+        self._stderr: list[str] = []
+        args = base + ["mcp"] + (["--headless"] if mode == HEADLESS else []) + list(extra_args or [])
         self._proc = subprocess.Popen(
             args,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", bufsize=1,
         )
-        self._stderr: list[str] = []
-        threading.Thread(target=self._drain_stderr, daemon=True).start()
         self._next_id = 0
-        self._rpc("initialize", {
+        threading.Thread(target=self._drain_stdout, args=(self._proc.stdout,), daemon=True).start()
+        threading.Thread(target=self._drain_stderr, args=(self._proc.stderr,), daemon=True).start()
+        init = self._rpc("initialize", {
             "protocolVersion": "2025-06-18",
             "capabilities": {},
-            "clientInfo": {"name": "vectorcraft-skill-vc.py", "version": "1.0"},
+            "clientInfo": {"name": "vectorcraft-skill-vc.py", "version": "1.1"},
         })
+        if isinstance(init, dict):
+            self.server_info = init.get("serverInfo") or {}
+            self.protocol_version = str(init.get("protocolVersion") or "")
         self._notify("notifications/initialized", {})
 
     # ------------------------------------------------------------------ transport
-    def _drain_stderr(self) -> None:
+    def _drain_stdout(self, stream) -> None:
         try:
-            for line in self._proc.stderr:  # type: ignore[union-attr]
+            for line in stream:
+                self._lines.put(line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._lines.put(None)  # EOF sentinel
+
+    def _drain_stderr(self, stream) -> None:
+        try:
+            for line in stream:
                 self._stderr.append(line.rstrip("\n"))
                 del self._stderr[:-40]
         except (OSError, ValueError):
             pass
 
+    def _write(self, payload: dict) -> None:
+        proc = getattr(self, "_proc", None)
+        if not proc or not proc.stdin:
+            raise VectorCraftError("VectorCraft session is closed")
+        try:
+            proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+        except (OSError, ValueError) as exc:
+            raise VectorCraftError(f"VectorCraft MCP server is not accepting input: {exc}") from exc
+
     def _notify(self, method: str, params: dict) -> None:
-        self._proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}, ensure_ascii=False) + "\n")
-        self._proc.stdin.flush()
+        with self._lock:
+            self._write({"jsonrpc": "2.0", "method": method, "params": params})
 
     def _rpc(self, method: str, params: dict):
-        self._next_id += 1
-        rid = self._next_id
-        self._proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}, ensure_ascii=False) + "\n")
-        self._proc.stdin.flush()
-        while True:
-            line = self._proc.stdout.readline()  # type: ignore[union-attr]
-            if not line:
-                detail = " | ".join(self._stderr[-5:])
-                raise VectorCraftError(f"VectorCraft MCP server closed the connection. {detail}".strip())
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if msg.get("id") == rid:
+        with self._lock:
+            self._next_id += 1
+            rid = self._next_id
+            self._write({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+            deadline = None if self.timeout is None else time.monotonic() + self.timeout
+            while True:
+                if deadline is None:
+                    line = self._lines.get()
+                else:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise VectorCraftError(
+                            f"{method}: no response from VectorCraft MCP server within {self.timeout:g}s"
+                        )
+                    try:
+                        line = self._lines.get(timeout=remaining)
+                    except queue.Empty:
+                        raise VectorCraftError(
+                            f"{method}: no response from VectorCraft MCP server within {self.timeout:g}s"
+                        ) from None
+                if line is None:
+                    detail = " | ".join(self._stderr[-5:])
+                    raise VectorCraftError(f"VectorCraft MCP server closed the connection. {detail}".strip())
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if msg.get("id") != rid:
+                    continue  # notification or stale response
                 if "error" in msg:
                     err = msg["error"]
                     raise VectorCraftError(f"{method}: {err.get('message', err)}")
                 return msg.get("result", {})
 
+    @staticmethod
+    def _is_busy(message: str) -> bool:
+        low = message.lower()
+        return "engine is busy" in low or "request was not run" in low
+
     # ------------------------------------------------------------------ MCP tools
     def call(self, tool: str, arguments: dict | None = None):
-        """Call any MCP tool by name. Returns parsed JSON (or raw text)."""
-        result = self._rpc("tools/call", {"name": tool, "arguments": arguments or {}})
-        self.images = []
-        texts: list[str] = []
-        for item in result.get("content", []) or []:
-            kind = item.get("type")
-            if kind == "text":
-                texts.append(item.get("text", ""))
-            elif kind == "image":
-                self.images.append({
-                    "mimeType": item.get("mimeType", "image/png"),
-                    "data": base64.b64decode(item.get("data", "")),
-                })
-        text = "\n".join(t for t in texts if t).strip()
-        self.last_text = text
-        if result.get("isError"):
-            raise VectorCraftError(f"{tool}: {text or 'tool error'}")
-        if not text:
-            return None
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            return text
+        """Call any MCP tool by name. Returns parsed JSON (or raw text).
+
+        Transient "engine is busy" refusals (the server explicitly says the
+        request was *not* run) are retried with exponential backoff.
+        """
+        with self._lock:
+            attempt = 0
+            while True:
+                try:
+                    result = self._rpc("tools/call", {"name": tool, "arguments": arguments or {}})
+                except VectorCraftError as exc:
+                    if self._is_busy(str(exc)) and attempt < self.busy_retries:
+                        attempt += 1
+                        time.sleep(self.busy_backoff * (2 ** (attempt - 1)))
+                        continue
+                    raise
+                self.images = []
+                texts: list[str] = []
+                for item in result.get("content", []) or []:
+                    kind = item.get("type")
+                    if kind == "text":
+                        texts.append(item.get("text", ""))
+                    elif kind == "image":
+                        self.images.append({
+                            "mimeType": item.get("mimeType", "image/png"),
+                            "data": base64.b64decode(item.get("data", "")),
+                        })
+                text = "\n".join(t for t in texts if t).strip()
+                self.last_text = text
+                if result.get("isError"):
+                    if self._is_busy(text) and attempt < self.busy_retries:
+                        attempt += 1
+                        time.sleep(self.busy_backoff * (2 ** (attempt - 1)))
+                        continue
+                    raise VectorCraftError(f"{tool}: {text or 'tool error'}")
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except json.JSONDecodeError:
+                    return text
 
     def rpc(self, method: str, params: dict | None = None):
         """Raw JSON-RPC request (e.g. "tools/list", "prompts/list", "resources/list")."""
@@ -227,7 +347,10 @@ class VectorCraft:
             args["label"] = label
         res = self.call("command_batch", args)
         if raise_on_fail and isinstance(res, dict) and res.get("failed"):
-            raise VectorCraftError(f"command_batch failed at {res.get('failed')}: {json.dumps(res.get('results'), ensure_ascii=False)[-600:]}")
+            raise VectorCraftError(
+                f"command_batch failed at {res.get('failed')}: "
+                f"{json.dumps(res.get('results'), ensure_ascii=False)[-600:]}"
+            )
         return res
 
     # ------------------------------------------------------------------ high-level drawing
@@ -240,8 +363,23 @@ class VectorCraft:
         return self.call("draw_path", {k: v for k, v in kwargs.items() if v is not None})
 
     def text(self, text: str, x: float, y: float, **kwargs):
-        """add_text: point type at baseline (x, y), or area type with width/height."""
-        return self.call("add_text", {"text": text, "x": x, "y": y, **{k: v for k, v in kwargs.items() if v is not None}})
+        """add_text: point type at baseline (x, y), or area type with width/height.
+
+        Convenience over the raw tool (which takes neither): ``style="Black"``
+        is applied afterwards with ``text.setStyle`` and ``name="…"`` with
+        ``object.setProps``. All other keyword arguments go to ``add_text``.
+        """
+        style = kwargs.pop("style", None)
+        name = kwargs.pop("name", None)
+        args = {"text": text, "x": x, "y": y, **{k: v for k, v in kwargs.items() if v is not None}}
+        obj = self.call("add_text", args)
+        oid = obj.get("id") if isinstance(obj, dict) else None
+        if oid is not None:
+            if style:
+                self.run("text.setStyle", {"ids": [oid], "style": style})
+            if name:
+                self.run("object.setProps", {"ids": [oid], "name": name})
+        return obj
 
     def effect(self, effect: str, ids=None, params: dict | None = None, **extra):
         """apply_effect: append a live effect (see references/effects.md)."""
@@ -287,7 +425,7 @@ class VectorCraft:
 
     def export(self, path: str, format: str | None = None, *, scale: float | None = None,
                artboard: int | None = None, outline_text: bool = False, selection: bool = False,
-               range: str | None = None, options: dict | None = None):
+               range: str | None = None, options: dict | None = None):  # noqa: A002 (public API name)
         """export: write any writable format (format inferred from the extension)."""
         fmt = format or _EXT_FORMAT.get(os.path.splitext(path)[1].lower())
         if not fmt:
@@ -309,31 +447,36 @@ class VectorCraft:
 
     # ------------------------------------------------------------------ lifecycle
     def close(self) -> None:
-        proc = getattr(self, "_proc", None)
-        if not proc:
-            return
-        try:
-            if proc.stdin:
-                proc.stdin.close()
-        except OSError:
-            pass
-        try:
-            proc.wait(timeout=4)
-        except Exception:
+        with self._lock:
+            proc = getattr(self, "_proc", None)
+            if not proc:
+                return
+            self._proc = None  # type: ignore[assignment]
             try:
-                proc.terminate()
+                if proc.stdin:
+                    proc.stdin.close()
+            except (OSError, ValueError):
+                pass
+            try:
                 proc.wait(timeout=4)
             except Exception:
-                pass
-        for stream in (proc.stdout, proc.stderr):
-            try:
-                if stream:
-                    stream.close()
-            except OSError:
-                pass
-        self._proc = None  # type: ignore[assignment]
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=4)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=2)
+                    except Exception:
+                        pass
+            for stream in (proc.stdout, proc.stderr):
+                try:
+                    if stream:
+                        stream.close()
+                except (OSError, ValueError):
+                    pass
 
-    def __enter__(self) -> "VectorCraft":
+    def __enter__(self) -> VectorCraft:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -341,8 +484,17 @@ class VectorCraft:
 
 
 # ---------------------------------------------------------------------- CLI
+def _force_utf8_stdio() -> None:
+    """Make stdout/stderr UTF-8 even on a Windows console with a legacy code page."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def _main(argv: list[str]) -> int:
-    os.environ.setdefault("PYTHONUTF8", "1")
+    _force_utf8_stdio()
     args = list(argv)
     mode = HEADLESS
     if "--live" in args:

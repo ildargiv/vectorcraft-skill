@@ -225,7 +225,56 @@ font-independent logos; PDF/AI one page per artboard (default all artboards; `ar
 
 ---
 
-## 8. Quality gates before delivery
+## 8. Typography in practice
+
+1. **Discover fonts**: `command_run text.fontList {}` → installed families (machine-specific); `text.fontList {family:"Montserrat"}` → `styles` + variable `axes`. Never invent a style string.
+2. **Create text**: `add_text` with `font`, `size`, `color`, `justify`; for area text pass `width` and `height` (both!), `fit:"autoHeight"|"shrinkText"`, `fitMinPercent`.
+3. **Style it**: `text.setStyle {ids, style, tracking (1/1000 em), leading (pt | "auto"), fill, stroke, features:["liga","salt=2"]}`. For range edits — `text.setRangeStyle`, `text.editRange`.
+4. **Check overflow**: `add_text` returning `overflow:true` means lines are clipped and will not export. Enlarge the frame, enable `fit` or reduce the size. `document.preflight` also reports `text/overflow` with ids.
+5. **Type on a path**: draw the path first → `add_text {text, path:id, mode:"onPath", pathEffect?:"rainbow"|"skew"|"3dRibbon"|"stairStep"|"gravity"}`.
+6. **Text wrap**: area text below the object + `text_wrap {ids:[object], offset:12}` (release with `release:true`).
+7. **Outlines**: `type.createOutlines {ids}` (irreversible; for SVG export prefer `outlineText:true`).
+8. **Check**: `text.spelling.check {}` → unknown words; `document.fontCoverage {characters}` → glyph coverage; `text.missingFonts`/`text.replaceFont` for foreign files.
+
+Reference sizes for a 1080 pt wide canvas: headline 150–220 pt (tracking −20…−40), deck 32–40 (+100…+140), eyebrow 22–26 SemiBold/Bold (all caps, +250…+300), meta 24–28 (+120…+200), body 24–30 (leading 1.4). For print body ≥ 14 pt. Reliable pairings: Montserrat Black/Futura Md BT/Bodoni Bd BT/Impact/Clarendon Blk BT (display) + Inter/Calibri/Georgia/Franklin Gothic Medium (text) + Cascadia Code/JetBrains Mono (technical/labels). When a preferred family is missing, resolve against `text.fontList` and fall back to an installed family (see `examples/common.py` → `FontBook`).
+
+---
+
+## 9. Colour, gradients, effects
+
+- **Colours**: hex `#rrggbb` (alpha forms `#rrggbbaa`/`#rgba` are rejected), `[r,g,b]` 0..1, `{c,m,y,k}`, `{gray}`, Lab. `paint.setFill {color}` / `set_paint {ids, fill, stroke, strokeWidth}`.
+- **Swatches are the basis of retheming**: `swatch.new {name, color}` or `{name, swatch:"Base", tint:40}`; fill `{swatch:"name"}`; `swatch.edit {name, color}` updates every linked object. `color.used {limit}` lists colours actually in use.
+- **Gradients**: `start`/`end` are in document coordinates (not object-local!); `angle` is an alternative for simple fills; stop opacity 0..1; `kind`: `linear|radial|conic|diamond|freeform|contour`; `method`: `classic|perceptual|hue-clockwise|hue-counterclockwise`; `spread`: `pad|repeat|reflect`. After moving an object far, re-aim the gradient with `paint.setGradientGeom {start,end}` or `paint.editGradient`.
+- **Live effects** (134; full catalogue with parameters and defaults — [references/effects.md](references/effects.md)): `blur.gaussian {radius}`, `stylize.dropShadow {x,y,blur,opacity,color}`, `stylize.outerGlow/innerGlow {blur,opacity,color}`, `stylize.feather {radius}`, `stylize.roundCorners {radius}` (vector!), `distort.roughen {size,detail}`, `distort.twist`, `distort.zigZag`, `warp.wave/flag/arc/bulge/… {bend}`, `path.offsetPath {offset,joins}`, `texture.grain {intensity,contrast,grainType}`, `artistic.*` (watercolor, filmGrain, posterEdges…), `sketch.*`, `brushStrokes.*`, `addon.color.halftone {frequency,angle,color}`, `addon.color.duotone`, `threeD.extrude/revolve/inflate`, `adjust.hueSaturation/brightnessContrast/curves/levels`, `svg.filter`, `pathfinder.add/subtract/intersect/exclude/…` (non-destructive booleans on a group).
+- **Raster effects** (blurs, shadows, textures, artistic) render at `rasterEffectsPpi`: set 300 for print at `file.new`; `document.preflight` checks the resolution.
+- **Opacity**: object `opacity` is 0–100 in tools; `doc_inspect.opacity` is a 0–1 fraction → use `opacityPct`. Blend modes: `object.setProps {ids, blend:"Multiply"}`.
+
+---
+
+## 10. Export, formats, print
+
+Full format matrix and options — [references/formats.md](references/formats.md). In short:
+
+| Task | Call |
+|---|---|
+| Native file | `save_file {path:"….vectorcraft", preview:true}` (compression — `compress:true`) |
+| PNG 1× / 2× | `export {path:"….png", format:"png", scale:1|2}`; transparency via `options` (see `formats.md → png`) |
+| JPEG / WebP | `export {path:"….jpg", scale:1, options:{quality:88}}` |
+| SVG for logos/web | `export {path:"….svg", outlineText:true}` (text to curves, font-independent) |
+| PDF (all artboards) | `export {path:"….pdf", format:"pdf", range:"1-3"}`; live text or `options:{advanced:{outlineText:true}}` |
+| AI / EPS / template | `export` with `format:"ai"|"eps"|"template"` (`.ai` is PDF-compatible) |
+| Selection only | `select.add {ids}` first, then `export {selection:true, scale:2}` |
+| No path | `export` without `path` returns `dataBase64` (plus `bytes`, `format`) |
+| Screen set | `document.exportForScreens {folder?, artboards?/range?, …}` — name/scale presets |
+| Print | `colorMode:"cmyk"`, `rasterEffectsPpi:300`, `document.setup {bleed:8.5}`, `document.preflight {output:"print", minPpi:300}`, optionally `object.createTrimMarks` |
+
+- `export` for PDF/AI writes **all artboards** by default (one page per artboard); raster formats write only artboard 0 unless `artboard`/`range` is given. `artboard` is 0-based, `range` is 1-based (`"1-3, 5"`).
+- The export response contains `warnings` — an empty list is required for delivery.
+- In the live window, save/export paths are confined to the folders from `agent_folders {}`.
+
+---
+
+## 11. Quality gates before delivery
 
 | Gate | Tool | Look for |
 |---|---|---|
@@ -240,7 +289,7 @@ If you did not look at the returned image, the stage is not verified.
 
 ---
 
-## 9. Live window, headless & safety
+## 12. Live window, headless & safety
 
 - **Live window**: the person enables *Edit › Preferences › AI Integrations → Let AI agents use this window* +
   *Allow Agent Control*. The app publishes `agent-connection.json` in `%APPDATA%\VectorCraft\` (Windows);
@@ -258,14 +307,22 @@ If you did not look at the returned image, the stage is not verified.
 
 ---
 
-## 10. Scripting & maintenance
+## 13. Scripting & maintenance
 
 - `scripts/vc.py` — dependency-free Python client to the same MCP server (headless by default):
-  `VectorCraft()` with `call/run/batch/shape/path/text/effect/inspect/preview/save/export`; CLI
+  `VectorCraft()` with `call/run/batch/shape/path/text/effect/inspect/preview/save/export`; per-request
+  timeout, retry of transient `engine is busy` refusals, thread-safe request handling. `vc.text(..., style=...,
+  name=...)` is convenience applied via `text.setStyle` / `object.setProps`. CLI:
   `python scripts\vc.py tools|run|call|preview`.
 - `examples/aurora-poster/build.py` — verified reference build (1080×1350: gradient sky, 52 stars in one
-  atomic batch, three blurred aurora ribbons, halo + moon, three mountain planes, Montserrat typography,
-  `.vectorcraft` + PNG + SVG). Run: `python examples\aurora-poster\build.py`.
+  atomic batch, three blurred aurora ribbons, halo + moon, three mountain planes, typography,
+  `.vectorcraft` + PNG + SVG). Run: `python examples\aurora-poster\build.py`. Three more examples:
+  `examples/logo-sheet`, `examples/icon-set`, `examples/impact-report`; `examples/common.py` provides
+  `FontBook` (resolves Montserrat / Inter / Bodoni against `text.fontList`, falls back to installed families
+  with the nearest weight) and `emit_result` (prints `RESULT_JSON:` for tests).
+- `tests/` — `unittest` suite: offline unit tests for the client/launcher against a fake MCP server
+  (`tests/fake_mcp_server.py`), README snippet execution, smoke/docs/example tests (the latter skip unless
+  VectorCraft 0.26+ is installed). Run: `python tests\run_tests.py [-k pattern]`.
 - `scripts/refresh-reference.py` — regenerate `references/` from the installed engine (commands, MCP tools,
   effects, formats, fonts, manifest).
 - `scripts/validate-docs.py [--live]` — documentation gate: required files, manifest consistency, every
@@ -277,7 +334,7 @@ If you did not look at the returned image, the stage is not verified.
 
 ---
 
-## 11. Top traps (full list: [references/traps.md](references/traps.md))
+## 14. Top traps (full list: [references/traps.md](references/traps.md))
 
 1. Omitted `stroke`/`fill` → white fill + 1 pt black outline. Always pass both.
 2. MCP tools are not command ids: `command_run {id:"apply_effect"}` fails → `effect.apply`; `draw_shape` is
@@ -295,34 +352,21 @@ If you did not look at the returned image, the stage is not verified.
 
 ---
 
-## 12. Competitor research & why this skill is best-in-class
+## 15. Competitor research & why this skill is best-in-class
 
 45+ GitHub repositories analysed (Anthropic `canvas-design`, `logo-design-skill`, `huashu-design`, `oil-ui`,
 `ui-ux-pro-max-skill`, `design-extract`, `mcp-for-blender`, `Figma-Context-MCP`, `penpot-mcp`, `drawio-mcp`,
-`op-studio`, `svgdiagram`, `iso-topology`, `excalidraw-mcp`, `photoshop-mcp`, `illustrator-mcp-server`, …):
-[references/competitors.md](references/competitors.md).
-
-| Borrowed idea | Source | Where it lives here |
-|---|---|---|
-| Art-direction manifesto; "refine, don't add" | canvas-design | Protocol §0/§5; design-craft §1, §10 |
-| 6 → 3 → 1 exploration, north star, side-by-side directions | huashu-design, oil-ui | Open brief; W2 |
-| Logo black-first, 16 px/one-colour/reversed/squint/shelf tests, checkpoint STOP | logo-design-skill | W2; design-craft §9 |
-| Style library with concrete recipes; `DESIGN.md` tokens | huashu-design, ui-ux-pro-max, oil-ui, design-extract | design-craft §6, §11 |
-| Live two-way app control + first-class visual verification (`look`) | mcp-for-blender, excalidraw-mcp, figwright | Live window; `render_preview`/`ui_screenshot` in every loop |
-| Compact, scoped state summaries | mcp-for-blender, Figma-Context-MCP | `doc_inspect` scoping, `document.find/node` |
-| Small tool surface + searchable catalogue (vs 100+ tool walls) | lesson from photoshop-mcp / adobe-mcp | 34 tools + `command_list` filters + generated references |
-| Deterministic recipes/templates; editable output | svgdiagram, drawio-mcp, genai-mesh-gradient | Verified cookbook, `vc.py`, batches, live effects |
-| Preserve ids on second edits; explain changes | iso-topology | W11; iteration discipline |
-| Designer → Reviewer → Corrector gates | scientific-illustrator | Rubric loop + preflight/spelling/overflow gates |
+`op-studio`, `svgdiagram`, `iso-topology`, `excalidraw-mcp`, `photoshop-mcp`, `illustrator-mcp-server`, …),
+with the full "idea → source → what was borrowed" table, in [references/competitors.md](references/competitors.md).
 
 **Result:** a full professional engine (1 719 commands, 24 export formats, CMYK/preflight, 134 live effects,
-167 fonts) + 34 MCP tools with aliases and a live window + craft written specifically for VectorCraft verbs +
-a mandatory visual verification loop + recipes verified on 0.26 + reproducibility (`vc.py`, reference
-regeneration, docs validator).
+167 fonts on the reference machine) + 34 MCP tools with aliases and a live window + craft written specifically
+for VectorCraft verbs + a mandatory visual verification loop + recipes verified on 0.26 + reproducibility
+(`vc.py`, reference regeneration, docs validator, offline tests).
 
 ---
 
-## 13. Reference map
+## 16. Reference map
 
 | File | Content |
 |---|---|
@@ -343,7 +387,7 @@ regeneration, docs validator).
 
 ---
 
-## 14. Final delivery checklist
+## 17. Final delivery checklist
 
 - [ ] Manifesto/idea exists; chosen style is executed consistently.
 - [ ] Final artboards rendered and inspected (full size + 200 px thumbnail) after the last change.

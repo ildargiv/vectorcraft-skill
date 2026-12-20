@@ -20,7 +20,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import VectorCraft, new_layer, out_dir, text_style  # noqa: E402
+from common import FontBook, VectorCraft, emit_result, new_layer, out_dir  # noqa: E402
 
 OUT = out_dir("aurora-poster")
 
@@ -77,6 +77,7 @@ def build(out=OUT):
     t0 = time.time()
 
     with VectorCraft() as vc:  # headless by default; mode="live" drives the open window
+        fonts = FontBook(vc)   # resolves Montserrat or an installed fallback
         # ------------------------------------------------------------ document
         vc.run("file.new", {"width": W, "height": H, "units": "Pixels", "colorMode": "rgb",
                             "rasterEffectsPpi": 150, "name": "Aurora Nights"})
@@ -84,7 +85,7 @@ def build(out=OUT):
 
         # ------------------------------------------------------------ layer: sky
         vc.run("layer.setProps", {"id": 1, "name": "01 Sky"})
-        sky = vc.shape(
+        vc.shape(
             "rectangle", x=0, y=0, width=W, height=H, name="Sky", stroke="none",
             fill={"gradient": {"kind": "linear", "start": [0, 0], "end": [0, H], "stops": [
                 {"offset": 0, "color": INK}, {"offset": 0.45, "color": FIELD},
@@ -118,7 +119,7 @@ def build(out=OUT):
             vc.effect("blur.gaussian", ids=[band["id"]], params={"radius": blur})
 
         # moon: radial alpha halo + solid disc, kept clear of the headline
-        halo = vc.shape(
+        vc.shape(
             "ellipse", x=770, y=8, width=300, height=300, stroke="none", name="Moon halo",
             fill={"gradient": {"kind": "radial", "start": [920, 158], "end": [1070, 158], "stops": [
                 {"offset": 0, "color": "#FFF2C9", "opacity": 0.55},
@@ -129,7 +130,7 @@ def build(out=OUT):
 
         # ------------------------------------------------------------ layer: scenery
         new_layer(vc, "03 Scenery")
-        far = vc.path(
+        vc.path(
             d=range_d(900, [[60, 840], [190, 720], [320, 830], [450, 640], [590, 820],
                             [720, 720], [860, 850], [990, 760], [1060, 830]]),
             fill={"gradient": {"kind": "linear", "start": [0, 640], "end": [0, 1100],
@@ -153,24 +154,24 @@ def build(out=OUT):
         # ------------------------------------------------------------ layer: type
         new_layer(vc, "04 Type")
 
-        eyebrow = vc.text("VECTORCRAFT PRESENTS", MARGIN, 150, font=DISPLAY, size=24, color=MINT_SOFT)
-        text_style(vc, eyebrow, style="SemiBold", tracking=300)
+        eyebrow = fonts.text("VECTORCRAFT PRESENTS", MARGIN, 150, DISPLAY,
+                             style="SemiBold", tracking=300, size=24, color=MINT_SOFT)
 
-        title = vc.text("AURORA", MARGIN - 8, 410, font=DISPLAY, size=196, color=CREAM)
-        text_style(vc, title, style="Black", tracking=-30)
+        title = fonts.text("AURORA", MARGIN - 8, 410, DISPLAY,
+                           style="Black", tracking=-30, size=196, color=CREAM)
 
-        deck = vc.text("FESTIVAL OF LIGHT & SOUND", MARGIN, 478, font=DISPLAY, size=34, color=CREAM)
-        text_style(vc, deck, style="Medium", tracking=120)
+        deck = fonts.text("FESTIVAL OF LIGHT & SOUND", MARGIN, 478, DISPLAY,
+                          style="Medium", tracking=120, size=34, color=CREAM)
 
         # bottom meta block on the same left spine
         vc.shape("rectangle", x=MARGIN, y=1128, width=80, height=6, fill=MINT,
                  stroke="none", name="Accent")
-        dates = vc.text("21-23 DEC 2026", MARGIN, 1190, font=DISPLAY, size=40, color=CREAM)
-        text_style(vc, dates, style="Bold", tracking=20)
-        place = vc.text("REYKJAVIK \u00b7 ICELAND", MARGIN, 1242, font=DISPLAY, size=26, color=MIST)
-        text_style(vc, place, style="Medium", tracking=180)
-        web = vc.text("aurorafest.is", MARGIN, 1296, font=DISPLAY, size=22, color=MINT_SOFT)
-        text_style(vc, web, style="SemiBold", tracking=60)
+        dates = fonts.text("21-23 DEC 2026", MARGIN, 1190, DISPLAY,
+                           style="Bold", tracking=20, size=40, color=CREAM)
+        place = fonts.text("REYKJAVIK \u00b7 ICELAND", MARGIN, 1242, DISPLAY,
+                           style="Medium", tracking=180, size=26, color=MIST)
+        web = fonts.text("aurorafest.is", MARGIN, 1296, DISPLAY,
+                         style="SemiBold", tracking=60, size=22, color=MINT_SOFT)
 
         # ------------------------------------------------------------ look & check
         vc.preview(os.path.join(out, "preview.png"), max_side=900)
@@ -186,7 +187,7 @@ def build(out=OUT):
         pre = vc.run("document.preflight", {"output": "screen"})
         problems = [f for f in pre.get("findings", []) if f.get("severity", "error") != "info"]
         hist = vc.inspect(depth=0)["history"]
-        print("layers:", [l["name"] for l in vc.inspect(depth=0)["layers"]], "| history steps:", len(hist))
+        print("layers:", [layer["name"] for layer in vc.inspect(depth=0)["layers"]], "| history steps:", len(hist))
         print("preflight:", [(c["kind"], c["status"]) for c in pre["checks"]], "| findings:", len(problems))
 
         # ------------------------------------------------------------ deliver
@@ -194,7 +195,17 @@ def build(out=OUT):
         print("png:   ", vc.export(os.path.join(out, "aurora-poster.png"), scale=1))
         print("svg:   ", vc.export(os.path.join(out, "aurora-poster.svg"), outline_text=True))
 
+        files = {
+            "native": os.path.join(out, "aurora-poster.vectorcraft"),
+            "png": os.path.join(out, "aurora-poster.png"),
+            "svg": os.path.join(out, "aurora-poster.svg"),
+            "preview": os.path.join(out, "preview.png"),
+        }
+        result = emit_result(out, pre, files, layers=[layer["name"] for layer in vc.inspect(depth=0)["layers"]],
+                             history_steps=len(hist), fonts={DISPLAY: fonts.family(DISPLAY)})
+
     print(f"done in {time.time() - t0:.1f}s -> {out}")
+    return result
 
 
 if __name__ == "__main__":

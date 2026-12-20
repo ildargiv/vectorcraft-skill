@@ -25,4 +25,4 @@ Each script writes to `examples/<name>/out/`:
 | `icon-set` | 24pt grid, consistent stroke icons, contact sheet |
 | `impact-report` | Native `create_graph` + command restyling, KPI layout, editorial hierarchy |
 
-The common bootstrap lives in [`common.py`](common.py) (resolves `scripts/vc.py`, provides `new_layer`/`out_dir`/`text_style`).
+The common bootstrap lives in [`common.py`](common.py) (resolves `scripts/vc.py`, provides `FontBook`, `new_layer`, `out_dir`, `emit_result`). Examples resolve their preferred typefaces (Montserrat / Inter / Bodoni) against the fonts actually installed, so they also build on machines without those exact families; each build prints a machine-readable `RESULT_JSON:` line and returns the same dict from `build()`.
