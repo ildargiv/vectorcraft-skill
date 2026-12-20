@@ -1,0 +1,17 @@
+# Generated / local
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
+
+# Example build outputs (regenerate with build.py); previews are kept in docs/images/
+examples/*/out/
+
+# Local logs / temp
+*.log
+*.tmp
+
+# OS/editor
+.vscode/
+.idea/
